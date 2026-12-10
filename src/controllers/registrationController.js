@@ -1,10 +1,14 @@
 const crypto = require('crypto');
-const QRCode = require('qrcode');
-const { generateQrCodeFile } = require('../services/qrService');
+const {
+  buildQrPayload,
+  generateQrCodeBase64,
+  ensureBase64QrCode,
+} = require('../services/qrService');
 const Registration = require('../models/Registration');
 const Otp = require('../models/Otp');
 const ScanLog = require('../models/ScanLog');
 const { sendOtpEmail, sendRegistrationConfirmationEmail } = require('../services/emailService');
+const { calculateRegistrationPricing } = require('../utils/pricing');
 const jwt = require('jsonwebtoken');
 
 // Helper to normalize phone numbers to last 10 digits
@@ -215,9 +219,16 @@ const registerAttendee = async (req, res, next) => {
       });
     }
 
-    // Enforce Razorpay payment verification if payment details supplied
+    // Enforce coupon validity and Razorpay payment verification
     let paymentStatus = 'completed';
-    const feeInr = Number(process.env.REGISTRATION_FEE_INR) || 1;
+    const pricing = calculateRegistrationPricing(profession, couponCode);
+    if (!pricing.couponValid) {
+      return res.status(400).json({
+        success: false,
+        message: pricing.couponError,
+      });
+    }
+    const feeInr = pricing.finalFeeInr;
 
     if (razorpayOrderId && razorpayPaymentId && razorpaySignature) {
       const generatedSignature = crypto
@@ -278,21 +289,19 @@ const registerAttendee = async (req, res, next) => {
     const timestamp = Date.now().toString().slice(-4);
     const registrationId = `MVC27-${timestamp}${randomSuffix}`;
 
-    // Generate unique QR code containing attendee verification details
-    const qrPayload = JSON.stringify({
-      conference: 'MVCON 2027',
-      regId: registrationId,
-      name: fullName,
+    // Generate unique QR code containing attendee verification details (Base64 Data URI)
+    const qrPayload = buildQrPayload({
+      registrationId,
+      fullName,
       email: normalizedEmail,
       profession,
       designation,
       institution,
-      councilNumber: stateMedicalCouncilNumber,
-      verified: true,
+      stateMedicalCouncilNumber,
       paid: true,
     });
 
-    const qrCode = await generateQrCodeFile(registrationId, qrPayload);
+    const qrCode = await generateQrCodeBase64(registrationId, qrPayload);
 
     // Generate a secure random password for attendee login (e.g. MVC27#A4B9C2)
     const generatedPassword = password || `MVC27#${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
@@ -310,7 +319,7 @@ const registerAttendee = async (req, res, next) => {
       stateMedicalCouncilNumber,
       city,
       state,
-      couponCode: couponCode || '',
+      couponCode: pricing.appliedCoupon || '',
       profilePhoto: profilePhotoUrl,
       qrCode,
       paymentAmount: feeInr,
@@ -403,24 +412,12 @@ const getAllRegistrations = async (req, res, next) => {
 
     let registrations = await Registration.find(query).sort({ createdAt: -1 });
 
-    // Ensure any previously registered attendee without qrCode or with base64 gets a file generated
+    // Ensure any previously registered attendee without QR code or with legacy file path gets Base64 QR
     const updatedRegistrations = await Promise.all(
       registrations.map(async (reg) => {
-        if ((!reg.qrCode || reg.qrCode.startsWith('data:')) && reg.registrationId) {
+        if ((!reg.qrCode || !reg.qrCode.startsWith('data:image/')) && reg.registrationId) {
           try {
-            const qrPayload = JSON.stringify({
-              conference: 'MVCON 2027',
-              regId: reg.registrationId,
-              name: reg.fullName,
-              email: reg.email,
-              profession: reg.profession,
-              designation: reg.designation,
-              institution: reg.institution,
-              councilNumber: reg.stateMedicalCouncilNumber,
-              verified: true,
-            });
-            reg.qrCode = await generateQrCodeFile(reg.registrationId, qrPayload);
-            await Registration.updateOne({ _id: reg._id }, { $set: { qrCode: reg.qrCode } });
+            await ensureBase64QrCode(reg, Registration);
           } catch (e) {
             // Ignore error in loop
           }
@@ -463,21 +460,9 @@ const getRegistrationById = async (req, res, next) => {
       });
     }
 
-    // If QR code is missing or base64 for this attendee, generate and save it as file
-    if ((!registration.qrCode || registration.qrCode.startsWith('data:')) && registration.registrationId) {
-      const qrPayload = JSON.stringify({
-        conference: 'MVCON 2027',
-        regId: registration.registrationId,
-        name: registration.fullName,
-        email: registration.email,
-        profession: registration.profession,
-        designation: registration.designation,
-        institution: registration.institution,
-        councilNumber: registration.stateMedicalCouncilNumber,
-        verified: true,
-      });
-      registration.qrCode = await generateQrCodeFile(registration.registrationId, qrPayload);
-      await Registration.updateOne({ _id: registration._id }, { $set: { qrCode: registration.qrCode } });
+    // Ensure QR code is stored as Base64 Data URI
+    if ((!registration.qrCode || !registration.qrCode.startsWith('data:image/')) && registration.registrationId) {
+      await ensureBase64QrCode(registration, Registration);
     }
 
     res.status(200).json({

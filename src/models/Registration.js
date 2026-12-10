@@ -91,7 +91,7 @@ const registrationSchema = new mongoose.Schema(
     // Administrative / Payment state
     paymentAmount: {
       type: Number,
-      default: 1,
+      default: 5000,
     },
     paymentStatus: {
       type: String,

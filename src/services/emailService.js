@@ -1,5 +1,6 @@
 const nodemailer = require('nodemailer');
 const { getQrDiskPath } = require('./qrService');
+const { getRegistrationFeeInr } = require('../utils/pricing');
 
 /**
  * Strips surrounding single/double quotes and whitespace from env strings
@@ -205,7 +206,8 @@ const sendRegistrationConfirmationEmail = async (attendee) => {
               <div><strong>Institution:</strong> ${attendee.institution}</div>
               <div><strong>Profession:</strong> ${attendee.profession} (${attendee.designation})</div>
               <div><strong>Location:</strong> ${attendee.city}, ${attendee.state}</div>
-              <div><strong>Registration Fee:</strong> <span style="color: #4ade80;">₹${attendee.paymentAmount || 1}.00 Paid</span> ${attendee.razorpayPaymentId ? `(${attendee.razorpayPaymentId})` : ''}</div>
+              <div><strong>Registration Fee:</strong> <span style="color: #4ade80;">₹${Number(attendee.paymentAmount ?? getRegistrationFeeInr(attendee.profession)).toLocaleString('en-IN')}.00 Paid</span> ${attendee.razorpayPaymentId ? `(${attendee.razorpayPaymentId})` : ''}</div>
+              ${attendee.couponCode ? `<div><strong>Coupon Applied:</strong> <span style="color: #fb923c;">${attendee.couponCode}</span></div>` : ''}
               <div><strong>Status:</strong> <span style="color: #4ade80;">Verified • Active</span></div>
             </div>
           </div>

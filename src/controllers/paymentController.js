@@ -1,5 +1,6 @@
 const Razorpay = require('razorpay');
 require('dotenv').config();
+const { calculateRegistrationPricing } = require('../utils/pricing');
 
 // Helper to initialize Razorpay instance
 const getRazorpayInstance = () => {
@@ -17,18 +18,26 @@ const getRazorpayInstance = () => {
 };
 
 /**
- * @desc    Create Razorpay order for ₹1 registration fee
+ * @desc    Create Razorpay order for registration fee (₹5,000 Delegates / ₹3,000 PG)
  * @route   POST /api/payment/create-order
  * @access  Public
  */
 const createOrder = async (req, res, next) => {
   try {
-    const { fullName, email, phone, profession } = req.body;
+    const { fullName, email, phone, profession, couponCode } = req.body;
+
+    const pricing = calculateRegistrationPricing(profession, couponCode);
+    if (!pricing.couponValid) {
+      return res.status(400).json({
+        success: false,
+        message: pricing.couponError,
+      });
+    }
 
     const razorpay = getRazorpayInstance();
 
     // 1 INR = 100 paise
-    const feeInr = Number(process.env.REGISTRATION_FEE_INR) || 1;
+    const feeInr = pricing.finalFeeInr;
     const amountInPaise = feeInr * 100;
 
     const options = {
@@ -40,6 +49,8 @@ const createOrder = async (req, res, next) => {
         attendeeName: fullName || 'Attendee',
         attendeeEmail: email || '',
         attendeeProfession: profession || 'Delegates',
+        couponCode: pricing.appliedCoupon || 'NONE',
+        discountPercent: String(pricing.discountPercent || 0),
       },
     };
 
@@ -49,6 +60,11 @@ const createOrder = async (req, res, next) => {
       success: true,
       orderId: order.id,
       amount: order.amount,
+      feeInr,
+      baseFeeInr: pricing.baseFeeInr,
+      discountAmountInr: pricing.discountAmountInr,
+      discountPercent: pricing.discountPercent,
+      appliedCoupon: pricing.appliedCoupon,
       currency: order.currency,
       keyId: process.env.RAZORPAY_KEY_ID,
     });

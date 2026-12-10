@@ -1,5 +1,4 @@
-const QRCode = require('qrcode');
-const { generateQrCodeFile } = require('../services/qrService');
+const { ensureBase64QrCode } = require('../services/qrService');
 require('dotenv').config();
 const jwt = require('jsonwebtoken');
 const Registration = require('../models/Registration');
@@ -66,22 +65,10 @@ const login = async (req, res, next) => {
     if (attendee && attendee.password) {
       const isMatch = await attendee.matchPassword(password);
       if (isMatch) {
-        // Ensure QR code exists and is saved as upload file
-        if ((!attendee.qrCode || attendee.qrCode.startsWith('data:')) && attendee.registrationId) {
+        // Ensure QR code is stored as Base64 Data URI
+        if ((!attendee.qrCode || !attendee.qrCode.startsWith('data:image/')) && attendee.registrationId) {
           try {
-            const qrPayload = JSON.stringify({
-              conference: 'MVCON 2027',
-              regId: attendee.registrationId,
-              name: attendee.fullName,
-              email: attendee.email,
-              profession: attendee.profession,
-              designation: attendee.designation,
-              institution: attendee.institution,
-              councilNumber: attendee.stateMedicalCouncilNumber,
-              verified: true,
-            });
-            attendee.qrCode = await generateQrCodeFile(attendee.registrationId, qrPayload);
-            await Registration.updateOne({ _id: attendee._id }, { $set: { qrCode: attendee.qrCode } });
+            await ensureBase64QrCode(attendee, Registration);
           } catch (e) {
             // non-fatal
           }
@@ -195,21 +182,9 @@ const getMe = async (req, res, next) => {
       });
     }
 
-    // Ensure QR code is present as upload file
-    if ((!attendee.qrCode || attendee.qrCode.startsWith('data:')) && attendee.registrationId) {
-      const qrPayload = JSON.stringify({
-        conference: 'MVCON 2027',
-        regId: attendee.registrationId,
-        name: attendee.fullName,
-        email: attendee.email,
-        profession: attendee.profession,
-        designation: attendee.designation,
-        institution: attendee.institution,
-        councilNumber: attendee.stateMedicalCouncilNumber,
-        verified: true,
-      });
-      attendee.qrCode = await generateQrCodeFile(attendee.registrationId, qrPayload);
-      await Registration.updateOne({ _id: attendee._id }, { $set: { qrCode: attendee.qrCode } });
+    // Ensure QR code is stored as Base64 Data URI
+    if ((!attendee.qrCode || !attendee.qrCode.startsWith('data:image/')) && attendee.registrationId) {
+      await ensureBase64QrCode(attendee, Registration);
     }
 
     res.status(200).json({
